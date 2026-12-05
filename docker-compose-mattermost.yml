@@ -1,0 +1,109 @@
+services:
+  # ---------------------------------------------------------------------------
+  # Mattermost PostgreSQL Database
+  # ---------------------------------------------------------------------------
+  mattermost-db:
+    image: postgres:15
+    container_name: mattermost-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mattermost
+      POSTGRES_PASSWORD: mattermost
+      POSTGRES_DB: mattermost
+    volumes:
+      - mattermost-db-data:/var/lib/postgresql/data
+    networks:
+      - mattermost-manager-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mattermost -d mattermost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Mattermost Application Server
+  # ---------------------------------------------------------------------------
+  mattermost:
+    image: mattermost/mattermost-team-edition:10.12.0
+    container_name: mattermost
+    restart: unless-stopped
+    depends_on:
+      mattermost-db:
+        condition: service_healthy
+    environment:
+      # Database Configuration
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: "postgres://mattermost:mattermost@mattermost-db:5432/mattermost?sslmode=disable&connect_timeout=10"
+
+      # Server Settings
+      MM_SERVICESETTINGS_SITEURL: "http://localhost:8065"
+      MM_SERVICESETTINGS_LISTENADDRESS: ":8065"
+      MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
+      MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
+      MM_SERVICESETTINGS_ENABLEOAUTHSERVICEPROVIDER: "true"
+
+      # Team Settings
+      MM_TEAMSETTINGS_SITENAME: "Mattermost (Local Dev)"
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+      MM_TEAMSETTINGS_ENABLEUSERSINVITATION: "true"
+      MM_TEAMSETTINGS_MAXUSERSPERTEAM: 50
+
+      # Log Settings
+      MM_LOGSETTINGS_CONSOLELEVEL: "DEBUG"
+      MM_LOGSETTINGS_ENABLECONSOLE: "true"
+
+      # File Settings
+      MM_FILESETTINGS_MAXFILESIZE: 52428800
+
+      # Plugin Settings
+      MM_PLUGINSETTINGS_ENABLE: "true"
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+
+      # CORS Settings
+      MM_SERVICESETTINGS_ALLOWCORSFROM: "*"
+
+      # Disable TLS for local development
+      MM_SERVICESETTINGS_TLSCERTFILE: ""
+      MM_SERVICESETTINGS_TLSKEYFILE: ""
+      MM_SERVICESETTINGS_FORWARD80TO443: "false"
+    ports:
+      - "8065:8065"
+    volumes:
+      - mattermost-config:/mattermost/config
+      - mattermost-data:/mattermost/data
+      - mattermost-logs:/mattermost/logs
+      - mattermost-plugins:/mattermost/plugins
+      - mattermost-client-plugins:/mattermost/client/plugins
+    networks:
+      - mattermost-manager-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8065/api/v4/system/ping | grep -q '\"status\":\"OK\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  mattermost-manager-network:
+    external: true
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  mattermost-db-data:
+    driver: local
+  mattermost-config:
+    driver: local
+  mattermost-data:
+    driver: local
+  mattermost-logs:
+    driver: local
+  mattermost-plugins:
+    driver: local
+  mattermost-client-plugins:
+    driver: local

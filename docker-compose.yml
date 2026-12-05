@@ -1,0 +1,188 @@
+name: mattermost-manager
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-production}
+  APP_DEBUG: "false"
+  HTTP_ADDR: ":8080"
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DB_CONNECTION: postgres
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_DATABASE: ${DB_DATABASE:-mattermost_manager}
+  DB_USERNAME: ${DB_USERNAME:-mattermost_manager}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+  DB_SSLMODE: disable
+  DB_PING_ON_STARTUP: "true"
+  DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-10}
+  DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-5}
+  JWT_ISSUER: ${JWT_ISSUER:-mattermost-manager}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-mattermost-manager-api}
+  JWT_ACTIVE_KID: ${JWT_ACTIVE_KID:-primary}
+  JWT_PRIVATE_KEY_FILE: /run/secrets/jwt/private.pem
+  JWT_PUBLIC_KEYS_DIR: /run/secrets/jwt/public
+  JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-10m}
+  JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-168h}
+  JWT_CLOCK_SKEW: ${JWT_CLOCK_SKEW:-30s}
+  JWT_WS_TICKET_TTL: ${JWT_WS_TICKET_TTL:-30s}
+  INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?INTEGRATION_ENCRYPTION_KEY is required}
+  INTEGRATION_ENCRYPTION_KEY_VERSION: ${INTEGRATION_ENCRYPTION_KEY_VERSION:-1}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:?WEBHOOK_SECRET is required}
+  WEBHOOK_SECRET_REQUIRED: ${WEBHOOK_SECRET_REQUIRED:-true}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+  WORKER_LEASE: ${WORKER_LEASE:-30s}
+  WORKER_POLL: ${WORKER_POLL:-1s}
+  PROCESSOR_CONCURRENCY: ${PROCESSOR_CONCURRENCY:-2}
+  PROCESSOR_LEASE: ${PROCESSOR_LEASE:-30s}
+  PROCESSOR_POLL: ${PROCESSOR_POLL:-1s}
+  PROCESSOR_RETRY_BASE: ${PROCESSOR_RETRY_BASE:-1s}
+  PROCESSOR_RETRY_MAX: ${PROCESSOR_RETRY_MAX:-1m}
+  RUNTIME_HEARTBEAT_INTERVAL: ${RUNTIME_HEARTBEAT_INTERVAL:-5s}
+  RUNTIME_HEALTH_STALE_AFTER: ${RUNTIME_HEALTH_STALE_AFTER:-15s}
+  RUNTIME_HEALTH_DEAD_AFTER: ${RUNTIME_HEALTH_DEAD_AFTER:-30s}
+  SIDE_EFFECT_FENCE: ${SIDE_EFFECT_FENCE:-false}
+  SHADOW_READS_ONLY: ${SHADOW_READS_ONLY:-false}
+
+x-app-base: &app-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: ${BACKEND_IMAGE:-mattermost-manager-backend:local}
+  environment: *app-environment
+  networks:
+    - backend
+    - outbound
+  volumes:
+    - type: bind
+      source: ${JWT_PRIVATE_KEY_PATH:-./secrets/jwt/private.pem}
+      target: /run/secrets/jwt/private.pem
+      read_only: true
+    - type: bind
+      source: ${JWT_PUBLIC_KEYS_PATH:-./secrets/jwt/public}
+      target: /run/secrets/jwt/public
+      read_only: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  init: true
+  stop_grace_period: 30s
+  restart: unless-stopped
+  logging: *default-logging
+
+x-runtime-dependencies: &runtime-dependencies
+  postgres:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-mattermost_manager}
+      POSTGRES_USER: ${DB_USERNAME:-mattermost_manager}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    expose:
+      - "5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+
+  api:
+    <<: *app-base
+    entrypoint: ["/app/bin/api"]
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on: *runtime-dependencies
+    healthcheck:
+      test: ["CMD", "/app/bin/cli", "diagnostics"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    <<: *app-base
+    entrypoint: ["/app/bin/worker"]
+    depends_on: *runtime-dependencies
+
+  ingester:
+    <<: *app-base
+    entrypoint: ["/app/bin/ingester"]
+    depends_on: *runtime-dependencies
+
+  processor:
+    <<: *app-base
+    entrypoint: ["/app/bin/processor"]
+    depends_on: *runtime-dependencies
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: ${FRONTEND_IMAGE:-mattermost-manager-frontend:local}
+    network_mode: host
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /var/cache/nginx:size=32m,mode=0755
+      - /var/run:size=8m,mode=0755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  bootstrap:
+    <<: *app-base
+    profiles:
+      - bootstrap
+    entrypoint: ["/app/bin/cli"]
+    command:
+      - db
+      - seed
+      - --admin-email
+      - ${BOOTSTRAP_ADMIN_EMAIL:?BOOTSTRAP_ADMIN_EMAIL is required}
+      - --admin-password
+      - ${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+networks:
+  backend:
+    internal: true
+  outbound:
+
+volumes:
+  postgres-data:

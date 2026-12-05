@@ -1,0 +1,7 @@
+export type IncidentSource = { id:number; name:string; base_url:string; source_type:'auto'|'cachet_html'; enabled:boolean; sync_interval_seconds:number; request_timeout_seconds:number; include_resolved:boolean; last_sync_at?:string; last_success_at?:string; last_error_at?:string; last_error?:string };
+export type IncidentUpdate = { id:number; incident_id:number; external_id:string; status:string; message:string; published_at:string };
+export type ExternalIncident = { id:number; source_id:number; external_id:string; title:string; status:string; severity:string; source_url?:string; started_at?:string; resolved_at?:string; source_updated_at?:string; first_seen_at:string; last_seen_at:string; updates_count:number; latest_update?:IncidentUpdate };
+export type IncidentSyncResult = { incidents_created:number; incidents_updated:number; updates_created:number };
+export type IncidentPublicationTarget = { team_id:number; team_name?:string; channel_id?:number; mattermost_channel_id:string; channel_name?:string; root_post_id?:string; thread_url?:string; status?:string };
+export type IncidentUpdatePublication = { incident_update_id:number; status:string; remote_post_id?:string; published_at?:string; error?:string };
+export type IncidentPublication = { id:number; incident_id:number; broadcast_id:number; status:string; target_count:number; targets?:IncidentPublicationTarget[]; updates?:IncidentUpdatePublication[] };

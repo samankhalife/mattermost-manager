@@ -1,0 +1,16 @@
+root = "."
+tmp_dir = "tmp/ingester"
+
+[build]
+  cmd = "go build -o ./tmp/ingester/ingester ./cmd/ingester"
+  bin = "./tmp/ingester/ingester"
+  include_ext = ["go"]
+  exclude_dir = ["tmp", "frontend", ".git"]
+  delay = 300
+  stop_on_error = true
+
+[log]
+  time = false
+
+[misc]
+  clean_on_exit = true
